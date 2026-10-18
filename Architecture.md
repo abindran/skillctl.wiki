@@ -51,7 +51,7 @@ classDiagram
         flags: Flags
     }
     class Fs { <<trait>> read(); symlink_metadata(); read_link(); read_dir(); create_dir(); symlink(); rename(); remove_file(); remove_dir(); write_atomic(); set_mode() }
-    class Prompter { <<trait>> select(); multi_select(); input(); confirm() }
+    class Prompter { <<trait>> select(); multi_select(); input(); confirm(); set_answer_flag() }
     class Git { <<trait>> toplevel(); exclude_file(); version() }
     Context --> Fs
     Context --> Prompter
@@ -66,7 +66,7 @@ classDiagram
 | Service | Production | Dry run / tests | Notes |
 |---|---|---|---|
 | `Fs` | `RealFs` | `DryRunFs` | `DryRunFs` reads through to the real filesystem but records every write (`create_dir`, `symlink`, `rename`, `remove_*`, `write_atomic`, `set_mode`) as a planned action instead of performing it. Because reads are real, a dry-run plan reflects the actual disk state. `write_atomic` in `RealFs` writes a temporary file in the same directory, `fsync`s it, and renames it over the target. |
-| `Prompter` | `TermPrompter` (dialoguer) | `ScriptedPrompter` | `TermPrompter` honours `--yes` for confirmations only; it never invents answers to selections or inputs. When stdin is not a terminal and an answer is needed it returns `Error::MissingAnswer` naming the flag that would supply it, which exits with code 2. `ScriptedPrompter` returns queued answers and fails the test if a prompt arrives unexpectedly. |
+| `Prompter` | `TermPrompter` (dialoguer) | `ScriptedPrompter` | `TermPrompter` honours `--yes` for confirmations only; it never invents answers to selections or inputs. Commands call `set_answer_flag` before each question, so when stdin is not a terminal the resulting `Error::MissingAnswer` names the exact flag that would supply the answer (exit code 2). `ScriptedPrompter` returns queued answers and fails the test if a prompt arrives unexpectedly. |
 | `Git` | `GitCli` | any `impl Git` | Shells out to the `git` binary without a shell, clears inherited repository-selection variables (`GIT_DIR` and friends) so queries describe the requested directory, and requires Git ≥ 2.31 for `rev-parse --path-format=absolute --git-path info/exclude`, which returns the right file for linked worktrees. Non-repository and bare-repository folders yield `None`; other failures keep stderr and add a hint. |
 
 Commands never call `std::fs` for writes. All mutations, including those in the store and the exclude file, go through `context.fs`, which is what makes `--dry-run` a zero-write guarantee rather than a convention.
@@ -88,6 +88,7 @@ pub enum Error {
 
 - Every variant carries a hint naming the next command to run. Text output prints `Error: …` then `Hint: …`; JSON output emits `{ "error", "kind", "hint" }`.
 - `kind()` is a stable string (`usage`, `missing_answer`, `validation`, `conflicts`, `io`, `registry`, `not_implemented`) so scripts do not have to parse messages.
+- In `--json` mode stdout always holds exactly one document. If a command has already written its result (for example a link report that ends in conflicts and exit 4), the error object goes to stderr instead.
 - `ReportedValidation` exists so that `validate --format json|junit` can write exactly one well-formed document and still exit 3; `main.rs` does not print anything further for it.
 - Clap owns usage errors, `--help` and `--version`, including in `--json` mode.
 
